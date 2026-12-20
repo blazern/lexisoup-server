@@ -1,10 +1,12 @@
-use super::chatgpt_structs::{ChatGPTRequest, ChatGPTResponse};
+use super::chatgpt_structs::{
+    ChatGPTContent, ChatGPTOutput, ChatGPTReasoning, ChatGPTRequest, ChatGPTResponse,
+};
 use crate::utils::truncate;
 use axum::http::StatusCode;
 use reqwest::Client;
 use tracing::error;
 
-const DEFAULT_MODEL: &str = "gpt-4.1";
+const DEFAULT_MODEL: &str = "gpt-6-luna";
 
 pub async fn request(
     http_client: &Client,
@@ -18,6 +20,7 @@ pub async fn request(
     let request_body = ChatGPTRequest {
         model,
         input: &query,
+        reasoning: (model == DEFAULT_MODEL).then_some(ChatGPTReasoning { effort: "none" }),
     };
 
     let url = url.unwrap_or("https://api.openai.com/v1/responses");
@@ -50,18 +53,27 @@ pub async fn request(
         }
     };
 
-    let answer = parsed
+    let answer: String = parsed
         .output
-        .first()
-        .and_then(|o| o.content.first())
-        .map(|c| c.text.clone())
-        .ok_or_else(|| {
-            error!("missing output[0].content[0].text in upstream response");
-            (
-                StatusCode::BAD_GATEWAY,
-                "missing `output[0].content[0].text` in upstream response".into(),
-            )
-        })?;
+        .into_iter()
+        .filter_map(|item| match item {
+            ChatGPTOutput::Message { content } => Some(content),
+            ChatGPTOutput::Other => None,
+        })
+        .flatten()
+        .filter_map(|part| match part {
+            ChatGPTContent::OutputText { text } => Some(text),
+            ChatGPTContent::Other => None,
+        })
+        .collect();
+
+    if answer.is_empty() {
+        error!("missing output text in upstream response");
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "missing output text in upstream response".into(),
+        ));
+    }
 
     Ok(answer)
 }
@@ -83,8 +95,9 @@ mod tests {
         let _m = server
             .mock("POST", "/v1/responses")
             .match_body(Matcher::Json(json!({
-                "model": DEFAULT_MODEL,
-                "input": input_sent
+                "model": "gpt-6-luna",
+                "input": input_sent,
+                "reasoning": { "effort": "none" }
             })))
             .with_status(response_status)
             .with_body(response_body)
@@ -96,35 +109,44 @@ mod tests {
         request(&client, "test_key", input_sent, None, Some(&url)).await
     }
 
-    const TEST_RESPONSE: &str = r#"
-        {
-          "output": [
-            {
-              "content": [
-                { "text": "42 is the answer.", "type": "str" }
-              ],
-              "id": "123",
-              "type": "str",
-              "status": "ok",
-              "role": "assistant"
-            }
-          ],
-          "status": "ok",
-          "model": "4o",
-          "usage": {
-            "input_tokens": 10,
-            "output_tokens": 20,
-            "total_tokens": 12345
-          }
-        }
-        "#;
-
     #[tokio::test]
-    async fn request_returns_model_answer() {
-        let result = call(200, TEST_RESPONSE, "What is the answer to life?")
+    async fn request_combines_text_parts_after_non_message_output() {
+        let body = json!({
+            "output": [
+                { "type": "reasoning", "id": "rs_123", "summary": [] },
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [
+                        { "type": "output_text", "text": "42 is ", "annotations": [] },
+                        { "type": "output_text", "text": "the answer.", "annotations": [] }
+                    ]
+                }
+            ]
+        });
+        let result = call(200, &body.to_string(), "What is the answer to life?")
             .await
             .unwrap();
         assert_eq!(result, "42 is the answer.");
+    }
+
+    #[tokio::test]
+    async fn refusal_without_text_returns_bad_gateway() {
+        let body = json!({
+            "output": [{
+                "type": "message",
+                "role": "assistant",
+                "content": [{ "type": "refusal", "refusal": "I can't answer." }]
+            }]
+        });
+        let error = call(200, &body.to_string(), "prompt").await.unwrap_err();
+        assert_eq!(
+            error,
+            (
+                StatusCode::BAD_GATEWAY,
+                "missing output text in upstream response".into(),
+            )
+        );
     }
 
     #[tokio::test]

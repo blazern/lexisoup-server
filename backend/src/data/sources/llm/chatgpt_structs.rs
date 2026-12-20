@@ -4,39 +4,36 @@ use serde::{Deserialize, Serialize};
 pub struct ChatGPTRequest<'a> {
     pub model: &'a str,
     pub input: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<ChatGPTReasoning>,
 }
 
-#[allow(dead_code)]
+#[derive(Serialize)]
+pub struct ChatGPTReasoning {
+    pub effort: &'static str,
+}
+
 #[derive(Deserialize)]
 pub struct ChatGPTResponse {
     pub output: Vec<ChatGPTOutput>,
-    pub status: String,
-    pub error: Option<String>,
-    pub model: String,
-    pub usage: ChatGPTUsage,
 }
 
-#[allow(dead_code)]
 #[derive(Deserialize)]
-pub struct ChatGPTOutput {
-    pub content: Vec<ChatGPTContent>,
-    pub id: String,
-    pub r#type: String,
-    pub status: String,
-    pub role: String,
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ChatGPTOutput {
+    Message {
+        content: Vec<ChatGPTContent>,
+    },
+    #[serde(other)]
+    Other,
 }
 
-#[allow(dead_code)]
 #[derive(Deserialize)]
-pub struct ChatGPTContent {
-    pub text: String,
-    pub r#type: String,
-}
-
-#[allow(dead_code)]
-#[derive(Deserialize)]
-pub struct ChatGPTUsage {
-    pub input_tokens: i32,
-    pub output_tokens: i32,
-    pub total_tokens: i32,
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ChatGPTContent {
+    OutputText {
+        text: String,
+    },
+    #[serde(other)]
+    Other,
 }

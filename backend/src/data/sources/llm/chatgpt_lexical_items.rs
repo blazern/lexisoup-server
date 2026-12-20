@@ -185,15 +185,15 @@ mod tests {
         json!({
             "output": [
                 {
-                    "content": [ { "text": payload, "type": "str" } ],
-                    "id": "123",
-                    "type": "str",
-                    "status": "ok",
+                    "content": [ { "text": payload, "type": "output_text", "annotations": [] } ],
+                    "id": "msg_123",
+                    "type": "message",
+                    "status": "completed",
                     "role": "assistant"
                 }
             ],
-            "status": "ok",
-            "model": "4o",
+            "status": "completed",
+            "model": "gpt-6-luna",
             "usage": { "input_tokens": 10, "output_tokens": 20, "total_tokens": 30 }
         })
         .to_string()
